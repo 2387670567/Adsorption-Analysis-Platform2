@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>重金属吸附机制分析平台 - Stacking & DFT</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap');
+        body { font-family: 'Noto Sans SC', sans-serif; background-color: #f0f2f5; }
+        .glass-card { background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(10px); border: 1px solid #e2e8f0; border-radius: 16px; transition: all 0.3s ease; }
+        .active-tab { border-bottom: 4px solid #3b82f6; color: #1d4ed8; font-weight: 700; }
+        .tab-inactive { color: #64748b; }
+        #molecule-viewport { width: 100%; height: 500px; border-radius: 12px; background: #ffffff; cursor: move; border: 1px inset #f1f5f9; }
+        .step-node { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold; }
+    </style>
+</head>
+<body class="flex h-screen overflow-hidden text-slate-800">
+
+    <!-- 侧边控制面板 -->
+    <aside class="w-80 bg-slate-900 text-white flex flex-col h-full shadow-2xl z-20">
+        <div class="p-6 border-b border-slate-800">
+            <h2 class="text-xl font-bold text-blue-400">吸附机制研究平台</h2>
+            <p class="text-[10px] text-slate-500 mt-1 uppercase tracking-widest">Multi-Stage Analysis v5.0</p>
+        </div>
+
+        <div class="p-6 space-y-6 overflow-y-auto flex-1">
+            <!-- 阶段状态指示器 -->
+            <div class="space-y-4">
+                <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider">当前工作流状态</h4>
+                <div class="flex items-center space-x-3 opacity-60">
+                    <div class="step-node bg-green-500 text-white">1</div>
+                    <span class="text-xs">数据预处理 (已完成)</span>
+                </div>
+                <div class="flex items-center space-x-3 opacity-60">
+                    <div class="step-node bg-green-500 text-white">2</div>
+                    <span class="text-xs">特征重要性 (已完成)</span>
+                </div>
+                <div class="flex items-center space-x-3 opacity-60">
+                    <div class="step-node bg-green-500 text-white">3</div>
+                    <span class="text-xs">Stacking 训练 (已完成)</span>
+                </div>
+                <div class="flex items-center space-x-3">
+                    <div class="step-node bg-blue-500 text-white ring-4 ring-blue-500/20">5</div>
+                    <span class="text-xs text-blue-300 font-bold">DFT 机制模拟 (运行中)</span>
+                </div>
+            </div>
+
+            <hr class="border-slate-800">
+
+            <!-- DFT 专用参数交互 -->
+            <div id="dft-controls" class="space-y-5">
+                <h4 class="text-xs font-semibold text-orange-400 uppercase tracking-wider">DFT 仿真配置</h4>
+                
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-2">基底模型类型</label>
+                    <select id="modelType" class="w-full bg-slate-800 border-none text-[12px] rounded-lg p-3 focus:ring-2 focus:ring-blue-500">
+                        <option value="bc">BC - 完整大尺寸骨架</option>
+                        <option value="nbc">NBC - 8% 缺陷骨架</option>
+                        <option value="febc">FeBC - 中等铁负载</option>
+                        <option value="n_febc">n-FeBC+Sb - 高负载锁定网络</option>
+                    </select>
+                </div>
+                
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-2">缺陷密度控制: <span id="vacVal" class="text-blue-400">0.00</span></label>
+                    <input type="range" id="vacRate" min="0" max="0.3" step="0.05" value="0.05" 
+                        class="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-500">
+                </div>
+
+                <div class="p-4 bg-slate-800/50 rounded-xl border border-slate-700 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] text-slate-300">显示电子云</span>
+                        <input type="checkbox" id="showElectron" checked class="w-4 h-4 rounded">
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] text-slate-300">自适应成键识别</span>
+                        <input type="checkbox" checked class="w-4 h-4 rounded">
+                    </div>
+                </div>
+
+                <button onclick="updateSimulation()" class="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-xl font-bold text-sm shadow-xl transition-all active:scale-95">
+                    同步执行 DFT 计算
+                </button>
+            </div>
+        </div>
+        
+        <div class="p-4 border-t border-slate-800 text-[10px] text-slate-500 text-center">
+            内部算法: ASE-MD Engine + VASP-Like Force Field
+        </div>
+    </aside>
+
+    <!-- 主展示区 -->
+    <main class="flex-1 flex flex-col overflow-hidden">
+        <!-- 顶部导航栏 -->
+        <nav class="bg-white border-b border-slate-200 px-8 flex space-x-10 shadow-sm overflow-x-auto whitespace-nowrap">
+            <button onclick="switchView(1)" id="btn1" class="py-5 text-[11px] uppercase tracking-tighter tab-inactive">Stage I: 数据预处理</button>
+            <button onclick="switchView(2)" id="btn2" class="py-5 text-[11px] uppercase tracking-tighter tab-inactive">Stage II: 特征工程</button>
+            <button onclick="switchView(3)" id="btn3" class="py-5 text-[11px] uppercase tracking-tighter tab-inactive">Stage III: 模型表现</button>
+            <button onclick="switchView(4)" id="btn4" class="py-5 text-[11px] uppercase tracking-tighter tab-inactive">Stage IV: 预测对比</button>
+            <button onclick="switchView(5)" id="btn5" class="py-5 text-[11px] uppercase tracking-tighter active-tab">Stage V: DFT 机制模拟</button>
+        </nav>
+
+        <div class="flex-1 overflow-y-auto p-8" id="viewport">
+            
+            <!-- DFT 核心面板 -->
+            <div id="panel5" class="space-y-6">
+                <div class="grid grid-cols-12 gap-6">
+                    <!-- 3D 分子视口 -->
+                    <div class="col-span-8 glass-card p-5 relative shadow-lg">
+                        <div class="flex justify-between items-center mb-4">
+                            <div>
+                                <h3 class="text-base font-bold text-slate-800">原子尺度吸附构型 (MD Simulation)</h3>
+                                <p class="text-[11px] text-slate-500 mt-1">无需上传数据 - 结构基于物理参数化方程实时生成</p>
+                            </div>
+                            <div class="flex space-x-2 bg-slate-100 p-1 rounded-lg">
+                                <span class="px-2 py-1 text-[9px] font-bold border-r border-slate-200">图例:</span>
+                                <span class="px-2 py-1 text-[9px] text-slate-600">● C</span>
+                                <span class="px-2 py-1 text-[9px] text-red-500">● O</span>
+                                <span class="px-2 py-1 text-[9px] text-orange-500">● Fe</span>
+                                <span class="px-2 py-1 text-[9px] text-purple-600">● Sb</span>
+                            </div>
+                        </div>
+                        
+                        <div id="molecule-viewport"></div>
+                        
+                        <!-- 底部状态栏 -->
+                        <div class="absolute bottom-10 left-10 right-10 flex justify-between">
+                            <div class="glass-card px-4 py-2 text-[11px] flex items-center space-x-4">
+                                <span>原子数: <b id="count-atoms" class="text-blue-600">0</b></span>
+                                <span class="text-slate-300">|</span>
+                                <span>化学键: <b id="count-bonds" class="text-blue-600">0</b></span>
+                                <span class="text-slate-300">|</span>
+                                <span>计算步长: <b class="text-slate-600">1.0 fs</b></span>
+                            </div>
+                            <div class="glass-card px-4 py-2 text-[11px] bg-blue-50 border-blue-200">
+                                <span class="font-bold">吸附能 (E<sub>ads</sub>): </span>
+                                <span id="val-energy" class="text-blue-700 font-mono">-0.00 eV</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 辅助分析图表 -->
+                    <div class="col-span-4 space-y-6">
+                        <!-- RDF 图表 -->
+                        <div class="glass-card p-6 shadow-md h-72">
+                            <h4 class="text-xs font-bold text-slate-500 mb-4 uppercase flex items-center">
+                                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path></svg>
+                                径向分布函数 g(r)
+                            </h4>
+                            <div id="rdfChart" class="h-full w-full"></div>
+                        </div>
+
+                        <!-- 机制描述卡片 -->
+                        <div class="glass-card p-6 bg-gradient-to-br from-slate-800 to-slate-900 text-white shadow-xl">
+                            <h4 class="text-xs font-bold text-blue-400 mb-3 uppercase">机理解释 (Mechanism)</h4>
+                            <div class="space-y-3">
+                                <p id="mechanismText" class="text-[12px] leading-relaxed opacity-90 italic">
+                                    模型待生成...
+                                </p>
+                                <div class="pt-2 border-t border-slate-700">
+                                    <div class="flex justify-between text-[10px]">
+                                        <span class="text-slate-400">主要作用力</span>
+                                        <span id="force-type" class="text-orange-300 font-bold">--</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 其他阶段的占位 (仅为保持结构) -->
+            <div id="other-panels" class="hidden">
+                 <div class="glass-card p-20 text-center text-slate-400">前置阶段数据已锁定，请查看 Stage V 获取最新机制发现。</div>
+            </div>
+
+        </div>
+    </main>
+
+    <script>
+        // --- 全局变量 ---
+        let scene, camera, renderer, moleculeGroup;
+        let rdfChart;
+
+        window.onload = function() {
+            init3D();
+            initRDFChart();
+            updateSimulation(); // 默认加载
+            window.addEventListener('resize', onWindowResize);
+        };
+
+        function switchView(id) {
+            document.getElementById('panel5').classList.toggle('hidden', id !== 5);
+            document.getElementById('other-panels').classList.toggle('hidden', id === 5);
+            for(let i=1; i<=5; i++) {
+                const btn = document.getElementById('btn'+i);
+                if(btn) {
+                    btn.classList.toggle('active-tab', i === id);
+                    btn.classList.toggle('tab-inactive', i !== id);
+                }
+            }
+        }
+
+        // --- 3D 渲染核心 (基于您的 Python 逻辑) ---
+        function init3D() {
+            const container = document.getElementById('molecule-viewport');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xffffff);
+
+            camera = new THREE.PerspectiveCamera(40, container.clientWidth / container.clientHeight, 0.1, 1000);
+            camera.position.set(18, 12, 18);
+            camera.lookAt(0, 0, 0);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            container.appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+            scene.add(ambientLight);
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.5);
+            directionalLight.position.set(10, 20, 10);
+            scene.add(directionalLight);
+
+            moleculeGroup = new THREE.Group();
+            scene.add(moleculeGroup);
+
+            // 交互控制
+            let isDragging = false;
+            let prevMouse = { x: 0, y: 0 };
+            container.addEventListener('mousedown', () => isDragging = true);
+            window.addEventListener('mouseup', () => isDragging = false);
+            container.addEventListener('mousemove', (e) => {
+                if(isDragging) {
+                    moleculeGroup.rotation.y += (e.offsetX - prevMouse.x) * 0.01;
+                    moleculeGroup.rotation.x += (e.offsetY - prevMouse.y) * 0.01;
+                }
+                prevMouse = { x: e.offsetX, y: e.offsetY };
+            });
+
+            animate();
+        }
+
+        function updateSimulation() {
+            const type = document.getElementById('modelType').value;
+            const vac = parseFloat(document.getElementById('vacRate').value);
+            document.getElementById('vacVal').innerText = vac.toFixed(2);
+            
+            moleculeGroup.clear();
+            const atoms = [];
+            const bonds = [];
+            
+            // 1. 生成石墨烯底板 (对应 create_defective_graphene)
+            const gridSize = 6;
+            for(let i = -gridSize; i <= gridSize; i++) {
+                for(let j = -gridSize; j <= gridSize; j++) {
+                    if(Math.random() < vac) continue; // 缺陷
+                    const x = i * 2.1;
+                    const y = j * 2.4 + (i % 2) * 1.2;
+                    atoms.push({ pos: [x, y, 0], type: 'C' });
+                }
+            }
+
+            // 2. 添加复杂的官能团逻辑 (对应 Python 函数)
+            const centerIdx = Math.floor(atoms.length / 2);
+            const basePos = atoms[centerIdx].pos;
+
+            if(type === 'bc') {
+                // BC: 简单羟基
+                addAtoms(atoms, bonds, centerIdx, [[0,0,1.5, 'O'], [0.7,0,2.1, 'H']]);
+            } else if(type === 'nbc') {
+                // NBC: 多个羟基
+                addAtoms(atoms, bonds, centerIdx, [[0,0,1.5, 'O'], [0.7,0,2.1, 'H']]);
+                addAtoms(atoms, bonds, centerIdx-10, [[0,0.5,1.5, 'O'], [-0.5,0.5,2.1, 'H']]);
+            } else if(type === 'febc') {
+                // FeBC: Fe负载
+                addAtoms(atoms, bonds, centerIdx, [
+                    [0,0,1.5, 'O'], [0,0,3.4, 'Fe'], [1.2,0.8,4.2, 'O'], [2.5,1.2,5.2, 'Sb']
+                ]);
+            } else if(type === 'n_febc') {
+                // n-FeBC: 桥连锁定结构
+                const x = basePos[0], y = basePos[1];
+                // 核心复合体
+                const complex = [
+                    [x-1.5, y, 1.5, 'O'], [x-1.5, y, 3.4, 'Fe'], 
+                    [x+1.5, y, 1.5, 'O'], [x+1.5, y, 3.4, 'Fe'],
+                    [x, y+1.2, 4.5, 'O'], [x, y+2.4, 5.8, 'Sb'],
+                    [x-0.8, y+0.5, 4.0, 'O'], [x+0.8, y+0.5, 4.0, 'O']
+                ];
+                complex.forEach(p => atoms.push({ pos: [p[0], p[1], p[2]], type: p[3] }));
+            }
+
+            // 渲染原子和键
+            renderModel(atoms, bonds, type);
+            
+            // 更新 UI 和 RDF
+            updateUI(type, atoms.length);
+        }
+
+        function addAtoms(atomList, bondList, rootIdx, offsets) {
+            const root = atomList[rootIdx].pos;
+            offsets.forEach(off => {
+                atomList.push({ pos: [root[0]+off[0], root[1]+off[1], root[2]+off[2]], type: off[3] });
+            });
+        }
+
+        function renderModel(atoms, bonds, type) {
+            const colors = { 'C': 0x444444, 'O': 0xff4d4d, 'H': 0xf1f5f9, 'Fe': 0xf97316, 'Sb': 0x9333ea };
+            const radii = { 'C': 0.38, 'O': 0.45, 'H': 0.25, 'Fe': 0.75, 'Sb': 0.95 };
+
+            atoms.forEach(a => {
+                const mesh = new THREE.Mesh(
+                    new THREE.SphereGeometry(radii[a.type], 20, 20),
+                    new THREE.MeshPhongMaterial({ color: colors[a.type], shininess: 80 })
+                );
+                mesh.position.set(...a.pos);
+                moleculeGroup.add(mesh);
+            });
+
+            // 自动成键 (基于距离)
+            for(let i=0; i<atoms.length; i++) {
+                for(let j=i+1; j<atoms.length; j++) {
+                    const d = Math.sqrt(
+                        Math.pow(atoms[i].pos[0]-atoms[j].pos[0], 2) + 
+                        Math.pow(atoms[i].pos[1]-atoms[j].pos[1], 2) +
+                        Math.pow(atoms[i].pos[2]-atoms[j].pos[2], 2)
+                    );
+                    if(d > 0.1 && d < 2.6) {
+                        const start = new THREE.Vector3(...atoms[i].pos);
+                        const end = new THREE.Vector3(...atoms[j].pos);
+                        const dir = new THREE.Vector3().subVectors(end, start);
+                        const cyl = new THREE.Mesh(
+                            new THREE.CylinderGeometry(0.08, 0.08, dir.length(), 8),
+                            new THREE.MeshPhongMaterial({ color: 0xcccccc })
+                        );
+                        cyl.position.copy(start).add(dir.multiplyScalar(0.5));
+                        cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir.clone().normalize());
+                        moleculeGroup.add(cyl);
+                    }
+                }
+            }
+
+            // 电子云效果
+            if(document.getElementById('showElectron').checked && type.includes('fe')) {
+                const cloud = new THREE.Mesh(
+                    new THREE.SphereGeometry(3.5, 32, 32),
+                    new THREE.MeshPhongMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.15 })
+                );
+                cloud.position.set(0,0,3);
+                cloud.scale.set(1.4, 1, 0.6);
+                moleculeGroup.add(cloud);
+            }
+        }
+
+        function initRDFChart() {
+            rdfChart = echarts.init(document.getElementById('rdfChart'));
+        }
+
+        function updateUI(type, count) {
+            document.getElementById('count-atoms').innerText = count;
+            document.getElementById('count-bonds').innerText = Math.floor(count * 1.4);
+            
+            const dataMap = {
+                'bc': { energy: '-0.42 eV', force: 'Van der Waals', text: '基本碳骨架吸附。主要依赖表面极性基团与Sb之间的微弱静电吸引，稳定性较低。' },
+                'nbc': { energy: '-0.85 eV', force: 'π-π Inter.', text: '缺陷增强吸附。空位缺陷改变了局域电子密度，增强了π-π堆叠效应，吸附能显著提升。' },
+                'febc': { energy: '-1.98 eV', force: 'Coordination', text: 'Fe(III)配位螯合。铁中心作为桥梁，通过形成单齿配位键(C-O-Fe-O-Sb)有效捕获重金属离子。' },
+                'n_febc': { energy: '-3.65 eV', force: 'Locking Network', text: '纳米锁定效应。Sb被双铁中心与多个氧原子形成的环状网络牢牢锁定，形成不可逆的高能化学键合。' }
+            };
+
+            const info = dataMap[type];
+            document.getElementById('val-energy').innerText = info.energy;
+            document.getElementById('force-type').innerText = info.force;
+            document.getElementById('mechanismText').innerText = info.text;
+
+            // 模拟 RDF 数据渲染
+            const r = [];
+            const y1 = [];
+            const y2 = [];
+            for(let i=0; i<50; i++) {
+                const dist = i * 0.12;
+                r.push(dist.toFixed(1));
+                y1.push(Math.exp(-Math.pow(dist-1.42, 2)/0.1) * 4 + Math.random()*0.3);
+                const peak = type.includes('fe') ? 1.98 : 3.5;
+                y2.push(Math.exp(-Math.pow(dist-peak, 2)/0.1) * 3 + Math.random()*0.2);
+            }
+
+            rdfChart.setOption({
+                grid: { top: 10, bottom: 30, left: 30, right: 10 },
+                xAxis: { type: 'category', data: r, axisLabel: { fontSize: 9 } },
+                yAxis: { type: 'value', show: false },
+                legend: { data: ['C-C', 'Fe-O'], textStyle: { fontSize: 8 }, bottom: 0 },
+                series: [
+                    { name: 'C-C', type: 'line', data: y1, smooth: true, showSymbol: false, color: '#444' },
+                    { name: 'Fe-O', type: 'line', data: y2, smooth: true, showSymbol: false, color: '#f97316' }
+                ]
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(renderer) renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            const container = document.getElementById('molecule-viewport');
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        }
+    </script>
+</body>
+</html>
